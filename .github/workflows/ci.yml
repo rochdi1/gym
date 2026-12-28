@@ -33,6 +33,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+        # Liest die Version automatisch aus "packageManager" in package.json,
+        # falls dort gepinnt. Sonst: with: { version: 9 }
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
