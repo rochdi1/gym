@@ -1,6 +1,7 @@
 {
   "name": "gym",
   "version": "0.1.0",
+  "packageManager": "pnpm@12.31.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
