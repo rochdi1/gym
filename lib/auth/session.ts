@@ -2,6 +2,7 @@ import { and, eq, gt, lt } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { sessions, users } from '@/drizzle/schema';
 import type { SessionUser } from '@/lib/auth/authorize';
+import { NextResponse } from 'next/dist/server/web/spec-extension/response';
 
 export const SESSION_COOKIE_NAME = 'session_id';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -17,8 +18,8 @@ export async function createSession(userId: string): Promise<string> {
 }
 
 /** Set the session cookie on a NextResponse. HttpOnly, Secure, SameSite=Lax. */
-export function setSessionCookie(response: Response, sessionId: string): void {
-  (response as any).cookies.set(SESSION_COOKIE_NAME, sessionId, {
+export function setSessionCookie(response: NextResponse, sessionId: string): void {
+  response.cookies.set(SESSION_COOKIE_NAME, sessionId, {
     httpOnly: true,
     secure: true,
     sameSite: 'lax',

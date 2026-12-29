@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { users } from '@/drizzle/schema';
-import { createSession } from '@/lib/auth/session';
+import { createSession, setSessionCookie } from '@/lib/auth/session';
 
 /** Zod schema — CLAUDE.md: parse every external input before touching the DB. */
 const loginSchema = z.object({
@@ -50,9 +50,12 @@ export async function POST(request: Request) {
     }
 
     // Create DB-backed session + set HttpOnly/Secure/SameSite=Lax cookie
-    await createSession(user.id);
+    const sessionId = await createSession(user.id);
 
-    return NextResponse.json({ success: true });
+    const res = NextResponse.json({success: true}); 
+    setSessionCookie(res, sessionId); 
+    return res;
+
   } catch (error) {
     console.error('Login error:', error);
     return NextResponse.json({ error: 'Server error' }, { status: 500 });
