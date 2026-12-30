@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, timestamp, integer, pgEnum, index } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, timestamp, integer, pgEnum, index, boolean } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
 export const roleEnum = pgEnum('role', ['member', 'trainer', 'admin']);
@@ -9,33 +9,25 @@ export const membershipStatusEnum = pgEnum('membership_status', [
   'cancelled',
 ]);
 
+export const classStatusEnum = pgEnum('class_status', [
+  'scheduled',
+  'active',
+  'completed',
+]);
+
 export const users = pgTable(
   'users',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    email: varchar('email', { length: 255 }).unique().notNull(),
+    email: varchar('email', { length: 255 }).notNull(),
     passwordHash: varchar('password_hash', { length: 255 }).notNull(),
     role: roleEnum('role').notNull().default('member'),
+    active: boolean('active').notNull().default(false),
     createdAt: timestamp('created_at').notNull().defaultNow(),
     updatedAt: timestamp('updated_at').notNull().defaultNow(),
   },
   (table) => ({
     emailIdx: index('users_email_idx').on(table.email),
-  })
-);
-
-export const sessions = pgTable(
-  'sessions',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    expiresAt: timestamp('expires_at').notNull(),
-    createdAt: timestamp('created_at').notNull().defaultNow(),
-  },
-  (table) => ({
-    userIdx: index('sessions_user_id_idx').on(table.userId),
   })
 );
 
@@ -49,7 +41,7 @@ export const memberships = pgTable(
     planType: varchar('plan_type', { length: 50 }).notNull(),
     status: membershipStatusEnum('status').notNull().default('active'),
     startDate: timestamp('start_date').notNull(),
-    endDate: timestamp('end_date'),
+    endDate: timestamp('end_date').notNull(),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (table) => ({
@@ -62,14 +54,19 @@ export const gymClasses = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     name: varchar('name', { length: 100 }).notNull(),
-    instructor: varchar('instructor', { length: 100 }).notNull(),
+    instructor: uuid('instructor').notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
     startsAt: timestamp('starts_at').notNull(),
     endsAt: timestamp('ends_at').notNull(),
     capacity: integer('capacity').notNull(),
+    status: varchar('status', {
+      enum: ['scheduled', 'active', 'completed'],
+    }).notNull().default('scheduled'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (table) => ({
     startsAtIdx: index('gym_classes_starts_at_idx').on(table.startsAt),
+    classStatusIdx: index('gym_classes_class_status_idx').on(table.status),
   })
 );
 
@@ -84,8 +81,8 @@ export const bookings = pgTable(
       .notNull()
       .references(() => gymClasses.id, { onDelete: 'cascade' }),
     status: varchar('status', {
-      enum: ['booked', 'cancelled', 'waitlisted'],
-    }).notNull().default('booked'),
+      enum: ['confirmed', 'cancelled'],
+    }).notNull().default('confirmed'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (table) => ({
@@ -101,16 +98,9 @@ export const bookings = pgTable(
 );
 
 export const usersRelations = relations(users, ({ many }) => ({
-  sessions: many(sessions),
   memberships: many(memberships),
   bookings: many(bookings),
-}));
-
-export const sessionsRelations = relations(sessions, ({ one }) => ({
-  user: one(users, {
-    fields: [sessions.userId],
-    references: [users.id],
-  }),
+  taughtClasses: many(gymClasses, { relationName: 'instructor' }),
 }));
 
 export const membershipsRelations = relations(memberships, ({ one }) => ({
@@ -120,7 +110,12 @@ export const membershipsRelations = relations(memberships, ({ one }) => ({
   }),
 }));
 
-export const gymClassesRelations = relations(gymClasses, ({ many }) => ({
+export const gymClassesRelations = relations(gymClasses, ({ one, many }) => ({
+  instructorUser: one(users, {
+    fields: [gymClasses.instructor],
+    references: [users.id],
+    relationName: 'instructor',
+  }),
   bookings: many(bookings),
 }));
 

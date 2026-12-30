@@ -36,15 +36,27 @@ describe('checkOwnership (IDOR helper)', () => {
     expect(checkOwnership(null, sessionUser)).toBe(false);
   });
 
-  it('allows admin to access any user\'s data', () => {
+  it('blocks admin from accessing another user\'s data without explicit scope', () => {
     const sessionUser = user('u1', 'admin');
     const resource = { userId: 'u2', id: 'r1' };
+    expect(checkOwnership(resource, sessionUser)).toBe(false);
+  });
+
+  it('allows admin to access their own data', () => {
+    const sessionUser = user('u1', 'admin');
+    const resource = { userId: 'u1', id: 'r1' };
     expect(checkOwnership(resource, sessionUser)).toBe(true);
   });
 
-  it('allows trainer to access any user\'s data', () => {
+  it('blocks trainer from accessing another user\'s data', () => {
     const sessionUser = user('u1', 'trainer');
     const resource = { userId: 'u2', id: 'r1' };
+    expect(checkOwnership(resource, sessionUser)).toBe(false);
+  });
+
+  it('allows trainer to access their own data', () => {
+    const sessionUser = user('u1', 'trainer');
+    const resource = { userId: 'u1', id: 'r1' };
     expect(checkOwnership(resource, sessionUser)).toBe(true);
   });
 });
@@ -56,16 +68,16 @@ describe('hasRole / isStaff (RBAC)', () => {
     expect(hasRole({ role: 'member' }, 'admin')).toBe(false);
   });
 
-  it('isStaff is true only for admin/trainer', () => {
+  it('isStaff is true only for admin', () => {
     expect(isStaff({ role: 'admin' })).toBe(true);
-    expect(isStaff({ role: 'trainer' })).toBe(true);
+    expect(isStaff({ role: 'trainer' })).toBe(false);
     expect(isStaff({ role: 'member' })).toBe(false);
     expect(isStaff(null)).toBe(false);
   });
 
-  it('requiresOwnershipScope is false for staff, true for member', () => {
+  it('requiresOwnershipScope is false only for admin, true for trainer/member', () => {
     expect(requiresOwnershipScope(user('u1', 'admin'))).toBe(false);
-    expect(requiresOwnershipScope(user('u1', 'trainer'))).toBe(false);
+    expect(requiresOwnershipScope(user('u1', 'trainer'))).toBe(true);
     expect(requiresOwnershipScope(user('u1', 'member'))).toBe(true);
     expect(requiresOwnershipScope(null)).toBe(true);
   });

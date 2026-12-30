@@ -14,8 +14,8 @@ export const Role = {
 /** Session user shape available after session lookup. */
 export type SessionUser = { id: string; role: RoleName };
 
-/** Roles considered staff (bypass ownership checks). */
-const STAFF_ROLES: RoleName[] = [Role.ADMIN, Role.TRAINER];
+/** Roles considered staff (bypass ownership checks). Only admins bypass; trainers do NOT. */
+const STAFF_ROLES: RoleName[] = [Role.ADMIN];
 
 /** Check whether a session user has one of the required roles. */
 export function hasRole(
@@ -34,15 +34,15 @@ export function isStaff(sessionUser: { role: RoleName } | null): boolean {
 /**
  * IDOR ownership check for a single already-fetched resource.
  *
- * A member can only access rows where `resource.userId === sessionUser.id`.
- * Staff/admin bypass ownership. Returns false when no resource or no session.
+ * A member (and every non-admin) can only access rows where
+ * `resource.userId === sessionUser.id`. No role bypasses this check.
+ * Returns false when no resource or no session.
  */
 export function checkOwnership<T extends { userId: string }>(
   resource: T | null,
   sessionUser: SessionUser | null,
 ): boolean {
   if (!resource || !sessionUser) return false;
-  if (isStaff(sessionUser)) return true;
   return resource.userId === sessionUser.id;
 }
 
@@ -56,4 +56,34 @@ export function requiresOwnershipScope(
 ): boolean {
   if (!sessionUser) return true;
   return !isStaff(sessionUser);
+}
+
+/**
+ * Central policy helper — `can(user, action, resource)` is the single source of
+ * truth for role-based decisions in routes. Inline role-string checks elsewhere
+ * are forbidden.
+ */
+export function can(
+  sessionUser: SessionUser | null,
+  action: string,
+  _resource?: unknown,
+): boolean {
+  if (!sessionUser) return false;
+  switch (action) {
+    // Members book/cancel their own bookings; trainers/admins manage classes instead.
+    case 'bookings:create':
+    case 'bookings:cancel':
+      return sessionUser.role === Role.MEMBER;
+    // Any authenticated user can list their own bookings/memberships/classes.
+    case 'bookings:list':
+    case 'bookings:read':
+    case 'memberships:list':
+    case 'classes:list':
+      return true;
+    // Class administration (create/cancel classes) is admin-only in Phase 1.
+    case 'classes:admin':
+      return sessionUser.role === Role.ADMIN;
+    default:
+      return false;
+  }
 }

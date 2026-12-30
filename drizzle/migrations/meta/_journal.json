@@ -1,5 +1,5 @@
 {
-  "version": "7",
+  "version": "9",
   "dialect": "postgresql",
   "entries": [
     {
@@ -7,6 +7,27 @@
       "version": "7",
       "when": 1798481631832,
       "tag": "0000_nice_warbird",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "8",
+      "when": 1798483641000,
+      "tag": "0001_phase1_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "8",
+      "when": 1798641000000,
+      "tag": "0002_phase1_redis_and_class_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "9",
+      "when": 1798819200000,
+      "tag": "0003_phase1_class_status",
       "breakpoints": true
     }
   ]
