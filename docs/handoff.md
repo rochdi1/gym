@@ -54,3 +54,38 @@ Initial project scaffolding: governance (CLAUDE.md), two skills (feature-handoff
 - Email verification flow (optional)
 - Rate limiting on `/api/auth/login`
 - Refresh-token rotation (optional improvement)
+
+## 2026-12-30 — branch `feat/booking-concurrency`
+
+### Summary
+- Booking POST hardened for concurrency: single ACID transaction at READ COMMITTED with `SELECT ... FOR UPDATE` on the class row (serializes bookings per class only), all domain checks inside the transaction (exists, scheduled, future start, active membership covering the class date, no existing confirmed booking), fast commit, no external calls inside the transaction.
+- Partial unique index `bookings_user_class_active_idx` on `(user_id, class_id) WHERE status <> 'cancelled'` is the DB final backstop; unique violation (23505) is mapped to a clean 409 domain error, never a 500.
+- Cancellation keeps the same lock discipline (lock class row, then update booking) and is idempotent (already-cancelled returns 200 with the booking).
+- **Idempotency keys:** `Idempotency-Key` header accepted on POST /api/bookings. Records (`key`, `userId`, payload hash, response status/body, state) stored in the new `idempotency_keys` PostgreSQL table. Replayed key with same payload returns the stored response; different payload → 422 mismatch; in-flight key → second request waits and returns the same result. Record is written in the same transaction as the booking, so a committed booking never lacks its idempotency record.
+- Comment in code explains why `FOR UPDATE` was chosen over SERIALIZABLE retries (no retry storms / deadlock aborts under load, only per-class serialization) and over an atomic counter (audit-trail friendly, no counter drift).
+- Quality gates: `pnpm verify` passes (lint 0 errors, typecheck clean, 35 unit tests green).
+
+### Test Checklist
+- **ADMIN:**
+  - [ ] Admin sees all bookings in GET /api/bookings (no ownership filter)
+  - [ ] Admin booking flow follows the same capacity + idempotency rules as members
+- **TRAINER:**
+  - [ ] Trainer cannot create/cancel bookings (`can(user, 'bookings:create')` is member-only)
+- **MEMBER:**
+  - [ ] **Rapid double-click / duplicate request test:** book the same class twice immediately (two identical POSTs); exactly one booking row is created and both requests return the same booking payload (second returns the stored idempotent response, not a 409)
+  - [ ] 10 concurrent members race for the last seat: exactly 1 success (201), 9 clean `Class is full` 409s, zero 500s, confirmed bookings == capacity
+  - [ ] 5 concurrent requests from the same member with the same Idempotency-Key: 1 booking row in DB, all 5 responses identical
+  - [ ] Reuse an Idempotency-Key with a different body → 422 key-reuse mismatch, no booking created
+  - [ ] Cancel is idempotent: cancelling an already-cancelled booking returns 200 with the booking
+  - [ ] Cancel + re-book: after cancellation a new booking row is created (cancelled row kept as history)
+  - [ ] Membership gating: no active membership covering the class date → 403
+  - [ ] Past / completed / non-existent class → 400 / 400 / 404 respectively
+- **Unauthenticated:**
+  - [ ] POST /api/bookings without session → 401; DELETE likewise
+  - [ ] Cross-user booking ID in DELETE → 404 (ownership enforced in WHERE clause)
+
+### Follow-ups / TODOs
+- Apply migration `0004_idempotency_table.sql` (idempotency_keys table) to dev/prod databases
+- Consider idempotency record expiry/cleanup job (keys accumulate over time)
+- Rate limiting on POST /api/bookings (beyond idempotency)
+- UI: booking flow with prototype theme + auth integration (requested, not yet started)

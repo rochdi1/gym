@@ -1,4 +1,4 @@
-import { pgTable, uuid, varchar, timestamp, integer, pgEnum, index, boolean } from 'drizzle-orm/pg-core';
+import { pgTable, uuid, varchar, timestamp, integer, pgEnum, index, boolean, text } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
 export const roleEnum = pgEnum('role', ['member', 'trainer', 'admin']);
@@ -94,6 +94,27 @@ export const bookings = pgTable(
     // Re-booking after cancellation inserts a NEW row (cancelled row kept as
     // history) rather than reactivating via UPDATE. This is applied manually
     // in the migration because drizzle-kit does not generate partial indexes.
+  })
+);
+
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    key: text('key').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    payloadHash: text('payload_hash').notNull(),
+    status: text('status', { enum: ['pending', 'completed', 'failed'] })
+      .notNull()
+      .default('pending'),
+    responseStatus: integer('response_status'),
+    responseBody: text('response_body'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    completedAt: timestamp('completed_at'),
+  },
+  (table) => ({
+    userIdx: index('idempotency_keys_user_id_idx').on(table.userId),
   })
 );
 

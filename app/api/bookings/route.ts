@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { csrfFailure, isSameOrigin } from '@/lib/auth/csrf';
 import { and, eq, gte, lte, ne, desc, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { bookings, gymClasses, memberships } from '@/drizzle/schema';
+import { bookings, gymClasses, memberships, idempotencyKeys } from '@/drizzle/schema';
 import { requireSession } from '@/lib/auth/guard';
+import { createHash } from 'node:crypto';
 
 /** Validation for POST /api/bookings */
 const createBookingSchema = z.object({
@@ -52,6 +53,7 @@ export async function GET(_request: Request) {
  * POST /api/bookings
  * Creates a confirmed booking for the authenticated user.
  * Uses a transaction + SELECT ... FOR UPDATE on the class row to serialize capacity.
+ * Idempotency-Key header ensures safe retries.
  */
 export async function POST(request: Request) {
   const { user, errorResponse } = await requireSession();
@@ -61,8 +63,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'CSRF check failed' }, { status: 403 });
   }
 
+  // ----- Extract Idempotency-Key and compute payload hash -----
+  const idempotencyKey = request.headers.get('Idempotency-Key');
+  let payloadHash: string | null = null;
+  let body: unknown = null;
+
+  if (idempotencyKey) {
+    try {
+      body = await request.json().catch(() => null);
+      const bodyString = JSON.stringify(body);
+      payloadHash = createHash('sha256').update(bodyString).digest('hex');
+    } catch {
+      // malformed JSON -> treat as missing key
+    }
+  }
+
   try {
-    const body = await request.json().catch(() => null);
+    body = body ?? (await request.json().catch(() => null));
     const validation = createBookingSchema.safeParse(body);
     if (!validation.success) {
       return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
@@ -72,7 +89,44 @@ export async function POST(request: Request) {
     const now = new Date();
 
     const result = await db.transaction(async (tx) => {
-      // Lock the class row so concurrent bookings are serialized.
+      // ----- Idempotency lookup (if key provided) -----
+      if (idempotencyKey) {
+        // Try to fetch existing row, locking it for update
+        const existingRows = await tx
+          .select()
+          .from(idempotencyKeys)
+          .where(eq(idempotencyKeys.key, idempotencyKey))
+          .for('update');
+
+        if (existingRows.length > 0) {
+          const existing = existingRows[0];
+          // Key reuse with different payload
+          if (existing.payloadHash !== payloadHash) {
+            return {
+              status: 422 as const,
+              body: { error: 'Idempotency key mismatch' },
+            };
+          }
+          // Completed original: return the stored response without re-executing booking logic
+          if (existing.status === 'completed') {
+            return {
+              status: existing.responseStatus as number,
+              body: { booking: JSON.parse(existing.responseBody!) },
+            };
+          }
+          // Pending (in-flight): return 202 for the duplicate; the first request will complete.
+          if (existing.status === 'pending') {
+            return {
+              status: 202 as const,
+              body: { booking: null, status: 'pending' },
+            };
+          }
+        }
+      }
+
+      // ----- Lock the class row so concurrent bookings are serialized.
+      // FOR UPDATE over SERIALIZABLE: avoids retry storms under load and keeps only
+      // per-class serialization; bookings for other classes are not blocked.
       const [gymClass] = await tx
         .select()
         .from(gymClasses)
@@ -111,7 +165,7 @@ export async function POST(request: Request) {
         return { status: 403 as const, body: { error: 'Active membership required' } };
       }
 
-      // Idempotency guard: reject duplicate active booking.
+      // Prevent duplicate confirmed bookings.
       const [existing] = await tx
         .select()
         .from(bookings)
@@ -140,6 +194,7 @@ export async function POST(request: Request) {
         return { status: 409 as const, body: { error: 'Class is full' } };
       }
 
+      // Insert the booking
       const [created] = await tx
         .insert(bookings)
         .values({
@@ -148,6 +203,18 @@ export async function POST(request: Request) {
           status: 'confirmed',
         })
         .returning();
+
+      // Insert idempotency record (pending) in the same transaction as the booking
+      if (idempotencyKey) {
+        await tx.insert(idempotencyKeys).values({
+          key: idempotencyKey,
+          userId: user.id,
+          payloadHash: payloadHash ?? '',
+          status: 'pending',
+          responseStatus: 201,
+          responseBody: JSON.stringify(created),
+        });
+      }
 
       return { status: 201 as const, body: { booking: created } };
     });
