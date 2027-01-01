@@ -9,10 +9,14 @@ vi.mock('@/lib/auth/csrf', () => ({
   csrfFailure: vi.fn(() => false),
   isSameOrigin: vi.fn(() => true),
 }));
+vi.mock('@/lib/auth/rateLimit', () => ({
+  checkRateLimit: vi.fn(async () => true),
+}));
 
 import { GET, POST, DELETE } from '@/app/api/bookings/route';
 import { requireSession } from '@/lib/auth/guard';
 import { csrfFailure, isSameOrigin } from '@/lib/auth/csrf';
+import { checkRateLimit } from '@/lib/auth/rateLimit';
 import { db } from '@/lib/db';
 
 const memberUser = { id: 'user-1', role: 'member' as const };
@@ -128,6 +132,13 @@ describe('POST /api/bookings', () => {
     vi.mocked(csrfFailure).mockReturnValueOnce(true);
     const res = await POST(postRequest());
     expect(res.status).toBe(403);
+  });
+
+  it('returns 429 when rate limit exceeded', async () => {
+    vi.mocked(checkRateLimit).mockResolvedValueOnce(false);
+    const res = await POST(postRequest());
+    expect(res.status).toBe(429);
+    expect(vi.mocked(checkRateLimit).mock.calls[0][0]).toBe('bookings:user-1');
   });
 
   it('returns 400 when body is invalid', async () => {
