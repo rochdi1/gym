@@ -85,7 +85,7 @@ Initial project scaffolding: governance (CLAUDE.md), two skills (feature-handoff
   - [ ] Cross-user booking ID in DELETE → 404 (ownership enforced in WHERE clause)
 
 ### Follow-ups / TODOs
-- Apply migration `0004_idempotency_table.sql` (idempotency_keys table) to dev/prod databases
-- Consider idempotency record expiry/cleanup job (keys accumulate over time)
-- Rate limiting on POST /api/bookings (beyond idempotency)
+- Apply migration `0004_idempotency_table.sql` (idempotency_keys table) to dev/prod databases — **done** (verified table exists in dev DB, migration file present)
+- Idempotency record expiry/cleanup job — **done**: `app/api/cron/cleanup-idempotency/route.ts` deletes `completed`/`failed` keys older than 30 days, protected by `CRON_SECRET` header; completion transition fixed in POST (route.ts inserts `completed` with `completedAt`); migration `0005_idempotency_cleanup.sql` backfills `completed_at`; 3 new tests pass
+- Rate limiting on POST /api/bookings (beyond idempotency) — **done**: `checkRateLimit` (reuses `lib/auth/rateLimit.ts`) per-user, 30 req/min; returns 429 `Too many booking attempts`; 4 new tests (1 route + 3 rateLimit unit); 45 tests pass
 - UI: booking flow with prototype theme + auth integration (requested, not yet started)

@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { bookings, gymClasses, memberships, idempotencyKeys } from '@/drizzle/schema';
 import { requireSession } from '@/lib/auth/guard';
 import { createHash } from 'node:crypto';
+import { checkRateLimit } from '@/lib/auth/rateLimit';
 
 /** Validation for POST /api/bookings */
 const createBookingSchema = z.object({
@@ -61,6 +62,13 @@ export async function POST(request: Request) {
 
   if (csrfFailure(request)) {
     return NextResponse.json({ error: 'CSRF check failed' }, { status: 403 });
+  }
+
+  // Rate-limit bookings per user (30/min) to blunt flood/spam attempts
+  // beyond what idempotency keys already prevent (duplicate submissions).
+  const allowed = await checkRateLimit(`bookings:${user.id}`, 30, 60);
+  if (!allowed) {
+    return NextResponse.json({ error: 'Too many booking attempts' }, { status: 429 });
   }
 
   // ----- Extract Idempotency-Key and compute payload hash -----
@@ -204,15 +212,17 @@ export async function POST(request: Request) {
         })
         .returning();
 
-      // Insert idempotency record (pending) in the same transaction as the booking
+      // Insert idempotency record (completed) in the same transaction as the booking.
+      // completedAt is set so the cleanup job can age the record out.
       if (idempotencyKey) {
         await tx.insert(idempotencyKeys).values({
           key: idempotencyKey,
           userId: user.id,
           payloadHash: payloadHash ?? '',
-          status: 'pending',
+          status: 'completed',
           responseStatus: 201,
           responseBody: JSON.stringify(created),
+          completedAt: new Date(),
         });
       }
 
